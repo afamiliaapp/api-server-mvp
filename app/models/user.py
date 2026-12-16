@@ -27,4 +27,6 @@ class User(Base):
 
     date_of_birth = Column(Date, nullable=True)
 
-    created_at = Column(DateTime, default=datetime.utcnow)
+    avatar_url = Column(String, nullable=True)
+
+    created_at = Column(DateTime, default=datetime.utcnow)

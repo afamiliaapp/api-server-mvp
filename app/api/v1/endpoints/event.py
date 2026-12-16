@@ -7,6 +7,7 @@ from app.models.user import User
 from app.models.family import FamilyMember
 from app.models.event import Event
 from app.schemas.event import EventCreate, EventUpdate, EventResponse
+from app.services.notification_service import notify_space_members
 
 router = APIRouter(prefix="/events", tags=["Events"])
 
@@ -50,6 +51,17 @@ def create_event(
     db.add(db_event)
     db.commit()
     db.refresh(db_event)
+
+    actor_name = f"{current_user.firstname} {current_user.surname}".strip() or current_user.email
+    notify_space_members(
+        db=db,
+        space_id=space_id,
+        actor_id=current_user.id,
+        title="New family event",
+        subtitle=f"{actor_name} added \"{db_event.name}\"",
+        notification_type="event_created",
+        reference_id=db_event.id,
+    )
     return db_event
 
 

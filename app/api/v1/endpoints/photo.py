@@ -120,3 +120,39 @@ def delete_album(
     db.delete(album)
     db.commit()
     return None
+
+
+@router.delete("/{album_id}/photos/{photo_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_photo(
+    album_id: int,
+    photo_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    space_id = get_user_space_id(db, current_user.id)
+    album = db.query(Album).filter(Album.id == album_id, Album.space_id == space_id).first()
+    if not album:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Album not found"
+        )
+
+    photo = db.query(Photo).filter(Photo.id == photo_id, Photo.album_id == album.id).first()
+    if not photo:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Photo not found"
+        )
+
+    if photo.file_path:
+        filename = os.path.basename(photo.file_path)
+        local_path = os.path.join(UPLOAD_DIR, filename)
+        if os.path.exists(local_path):
+            try:
+                os.remove(local_path)
+            except OSError:
+                pass
+
+    db.delete(photo)
+    db.commit()
+    return None

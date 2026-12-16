@@ -45,7 +45,7 @@ def login_user(db: Session, email: str, password: str):
 
     user = db.query(User).filter(User.email == email).first()
 
-    if not user:
+    if not user or not user.password_hash:
         return None
 
     if not verify_password(password, user.password_hash):
