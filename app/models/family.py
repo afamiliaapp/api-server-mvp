@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, DateTime, ForeignKey
+from sqlalchemy import Column, Integer, String, Date, DateTime, ForeignKey
 from sqlalchemy.orm import relationship
 from datetime import datetime
 from app.database.base import Base
@@ -25,6 +25,9 @@ class FamilyMember(Base):
     user_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), index=True)
     space_id = Column(Integer, ForeignKey("family_spaces.id", ondelete="CASCADE"), index=True)
     role = Column(String, default="member")  # e.g., "parent" | "child"
+    display_name = Column(String, nullable=True)
+    birthdate = Column(Date, nullable=True)
+    passport = Column(String, nullable=True)
     joined_at = Column(DateTime, default=datetime.utcnow)
 
     space = relationship("FamilySpace", back_populates="members")

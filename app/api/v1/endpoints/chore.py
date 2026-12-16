@@ -7,6 +7,8 @@ from app.models.user import User
 from app.models.family import FamilyMember
 from app.models.chore import Chore
 from app.schemas.chore import ChoreCreate, ChoreUpdate, ChoreResponse
+from app.services.notification_service import notify_space_members
+from app.services.reward_service import handle_chore_toggle
 
 router = APIRouter(prefix="/chores", tags=["Chores"])
 
@@ -116,6 +118,19 @@ def toggle_chore_status(
     db_chore.status = "closed" if db_chore.status == "open" else "open"
     db.commit()
     db.refresh(db_chore)
+
+    handle_chore_toggle(db, db_chore, db_chore.status, current_user.id)
+    if db_chore.status == "closed":
+        actor_name = f"{current_user.firstname} {current_user.surname}".strip() or current_user.email
+        notify_space_members(
+            db=db,
+            space_id=space_id,
+            actor_id=current_user.id,
+            title="Chore completed",
+            subtitle=f"{actor_name} completed \"{db_chore.title}\"",
+            notification_type="chore_completed",
+            reference_id=db_chore.id,
+        )
     return db_chore
 
 
