@@ -45,11 +45,17 @@ def _issue_otp(db: Session, background: BackgroundTasks, email: str, purpose: st
 @router.post("/login")
 def login(payload: LoginRequest, db: Session = Depends(get_db)):
 
-    result = auth_service.login_user(
-        db,
-        payload.email,
-        payload.password
-    )
+    try:
+        result = auth_service.login_user(
+            db,
+            payload.email,
+            payload.password
+        )
+    except auth_service.EmailNotVerified:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Please verify your email to sign in"
+        )
 
     if not result:
         raise HTTPException(status_code=401, detail="Invalid credentials")
@@ -160,6 +166,9 @@ def verify_otp(payload: VerifyOTPRequest, db: Session = Depends(get_db)):
     if not valid:
         raise HTTPException(status_code=400, detail="Invalid or expired OTP")
 
+    db.query(User).filter(User.email == payload.email).update({User.email_verified: True})
+    db.commit()
+
     return {"message": "OTP verified"}
 
 
@@ -170,7 +179,8 @@ def verify_otp(payload: VerifyOTPRequest, db: Session = Depends(get_db)):
 @router.post("/resend-otp")
 def resend_otp(payload: ResendOTPRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
 
-    if db.query(User).filter(User.email == payload.email).first():
+    user = db.query(User).filter(User.email == payload.email).first()
+    if user and not user.email_verified:
         _issue_otp(db, background, payload.email, otp_service.PURPOSE_SIGNUP)
 
     # Same answer either way, so this cannot be used to look up accounts.
@@ -240,6 +250,7 @@ def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db))
         )
 
     user.password_hash = hash_password(payload.new_password)
+    user.email_verified = True  # the reset code was sent to this address
     db.commit()
 
     return {

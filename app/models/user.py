@@ -1,4 +1,5 @@
-from sqlalchemy import Column, Integer, String, Date, DateTime
+from sqlalchemy import Boolean, Column, Integer, String, Date, DateTime
+from sqlalchemy.sql import false
 from datetime import datetime
 from app.database.base import Base
 
@@ -18,6 +19,8 @@ class User(Base):
     surname = Column(String)
 
     password_hash = Column(String)
+
+    email_verified = Column(Boolean, default=False, server_default=false(), nullable=False)
 
     country_code = Column(String, nullable=True)
 

@@ -26,7 +26,7 @@ def verify(client, code, path="verify-otp"):
 
 
 def test_signup_code_resend_and_verify(client, sent_codes, db_session):
-    create_user_and_space(client, EMAIL)
+    create_user_and_space(client, EMAIL, verified=False)
     first = sent_codes[-1][1]
     assert len(first) == 6
 
@@ -57,6 +57,58 @@ def test_code_locks_after_five_wrong_guesses(client, sent_codes):
     for _ in range(5):
         assert verify(client, "000000") == 400
     assert verify(client, sent_codes[-1][1]) == 400
+
+
+def login(client, password="Secret123!"):
+    return client.post("/auth/login", json={"email": EMAIL, "password": password})
+
+
+def test_login_needs_verified_email(client, sent_codes, db_session):
+    create_user_and_space(client, EMAIL, verified=False)
+
+    # A wrong password does not reveal that the account is unverified
+    assert login(client, "Wrong123!").status_code == 401
+    blocked = login(client)
+    assert blocked.status_code == 403
+    assert "access_token" not in blocked.json()
+
+    assert verify(client, sent_codes[-1][1]) == 200
+    assert login(client).status_code == 200
+
+    # Verified accounts are not sent more signup codes
+    age_codes(db_session)
+    client.post("/auth/resend-otp", json={"email": EMAIL})
+    assert len(sent_codes) == 1
+
+
+def test_password_reset_verifies_email(client, sent_codes):
+    create_user_and_space(client, EMAIL, verified=False)
+    client.post("/auth/forgot-password", json={"email": EMAIL})
+    token = client.post(
+        "/auth/verify-reset-otp", json={"email": EMAIL, "otp": sent_codes[-1][1]}
+    ).json()["reset_token"]
+    client.post(
+        "/auth/reset-password",
+        json={"email": EMAIL, "reset_token": token, "new_password": "NewPass456!"},
+    )
+    assert login(client, "NewPass456!").status_code == 200
+
+
+def test_invites_are_not_public(client):
+    manager = create_user_and_space(client, "manager@example.com")
+    invited = client.post(
+        "/family/invite",
+        headers=manager["headers"],
+        json={"type": "email", "value": EMAIL, "role": "member"},
+    )
+    assert invited.status_code == 201, invited.text
+
+    lookup = client.get("/family/invites/pending", params={"email": EMAIL})
+    assert lookup.status_code in (404, 405)
+    assert client.get("/family/invites").status_code == 401
+
+    invitee = create_user_and_space(client, EMAIL, space_name="")
+    assert len(client.get("/family/invites", headers=invitee["headers"]).json()) == 1
 
 
 def test_family_signup_needs_own_signup_token(client):

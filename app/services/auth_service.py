@@ -41,6 +41,10 @@ def create_user(db: Session, payload):
 # LOGIN USER
 # -------------------------
 
+class EmailNotVerified(Exception):
+    pass
+
+
 def login_user(db: Session, email: str, password: str):
 
     user = db.query(User).filter(User.email == email).first()
@@ -50,6 +54,10 @@ def login_user(db: Session, email: str, password: str):
 
     if not verify_password(password, user.password_hash):
         return None
+
+    # Checked after the password, so it reveals nothing to a stranger.
+    if not user.email_verified:
+        raise EmailNotVerified
 
     token = create_access_token({"user_id": user.id})
 

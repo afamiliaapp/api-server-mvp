@@ -147,20 +147,6 @@ def get_my_invites(
     return invites
 
 
-@router.get("/invites/pending", response_model=List[InviteResponse])
-def get_pending_invites_by_email(
-    email: str,
-    db: Session = Depends(get_db)
-):
-    # Query invites by email directly (useful for non-signed-up users)
-    invites = db.query(FamilyInvite).filter(
-        FamilyInvite.status == "pending",
-        FamilyInvite.invite_type == "email",
-        FamilyInvite.invite_value == email
-    ).all()
-    return invites
-
-
 @router.post("/invites/{invite_id}/accept", response_model=FamilyMemberResponse)
 def accept_invite(
     invite_id: int,
@@ -576,4 +562,3 @@ def revoke_invite_link(
     link.revoked_at = datetime.utcnow()
     db.commit()
     return None
-
