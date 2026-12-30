@@ -28,6 +28,9 @@ def ensure_schema_columns(target_engine) -> None:
         "ALTER TABLE family_members ADD COLUMN IF NOT EXISTS passport VARCHAR",
         "ALTER TABLE otp_codes ADD COLUMN IF NOT EXISTS purpose VARCHAR",
         "ALTER TABLE otp_codes ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
+        # Existing accounts count as verified; new ones start unverified.
+        "ALTER TABLE users ADD COLUMN IF NOT EXISTS email_verified BOOLEAN NOT NULL DEFAULT TRUE",
+        "ALTER TABLE users ALTER COLUMN email_verified SET DEFAULT FALSE",
     ]
     with target_engine.begin() as conn:
         for stmt in ddl_statements:

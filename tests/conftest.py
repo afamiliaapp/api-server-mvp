@@ -24,6 +24,7 @@ os.environ["ADMIN_USER_IDS"] = ""
 from app.database.base import Base  # noqa: E402
 from app.database.deps import get_db  # noqa: E402
 from app.api.v1.router import api_router  # noqa: E402
+from app.models.user import User  # noqa: E402
 from app.services import email_service  # noqa: E402
 
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
@@ -90,6 +91,7 @@ def create_user_and_space(
     surname: str = "Lovelace",
     space_name: str = "Lovelace Home",
     username: str | None = None,
+    verified: bool = True,
 ) -> dict:
     signup_res = client.post(
         "/auth/signup",
@@ -121,6 +123,14 @@ def create_user_and_space(
             },
         )
         assert fam_res.status_code == 200, fam_res.text
+
+    if not verified:
+        return {"user_id": user_id, "email": email}
+
+    # Use the client's own session: this module can be imported twice by pytest.
+    for db in client.app.dependency_overrides[get_db]():
+        db.query(User).filter(User.id == user_id).update({User.email_verified: True})
+        db.commit()
 
     login_res = client.post("/auth/login", json={"email": email, "password": password})
     assert login_res.status_code == 200, login_res.text
