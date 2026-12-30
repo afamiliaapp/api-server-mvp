@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.database.session import SessionLocal
 from app.models.user import User
+from app.core.config import settings
 from app.core.security import SECRET_KEY, ALGORITHM
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
@@ -44,3 +45,14 @@ def get_current_user(
         raise credentials_exception
 
     return user
+
+
+def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
+
+    if current_user.id not in settings.admin_user_ids:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff privileges required",
+        )
+
+    return current_user

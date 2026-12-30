@@ -1,11 +1,15 @@
-from datetime import datetime, timedelta
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
-from app.services import auth_service, otp_service
-from app.core.security import hash_password
+from app.services import auth_service, email_service, otp_service
+from app.core.security import (
+    create_reset_token,
+    create_signup_token,
+    hash_password,
+    is_valid_reset_token,
+    read_signup_token,
+)
 from app.models.user import User
-from app.models.otp import OTP
 
 from app.database.deps import get_db, get_current_user
 from app.schemas.user import UserResponse
@@ -15,6 +19,7 @@ from app.schemas.auth import (
     SignUpRequest,
     FamilyInfoRequest,
     VerifyOTPRequest,
+    ResendOTPRequest,
     ForgotPasswordRequest,
     VerifyResetOTPRequest,
     ResetPasswordRequest
@@ -25,6 +30,12 @@ from app.models.family import FamilySpace, FamilyMember
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
 router = APIRouter()
+
+
+def _issue_otp(db: Session, background: BackgroundTasks, email: str, purpose: str) -> None:
+    code = otp_service.create_otp(db, email, purpose)
+    if code:
+        background.add_task(email_service.send_otp_email, email, code, purpose)
 
 
 # -------------------------
@@ -64,7 +75,7 @@ def social_login(payload: SocialLoginRequest, db: Session = Depends(get_db)):
 # -------------------------
 
 @router.post("/signup")
-def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
+def signup(payload: SignUpRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
 
     existing = db.query(User).filter(User.email == payload.email).first()
     if existing:
@@ -75,12 +86,12 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
 
     user = auth_service.create_user(db, payload)
 
-    otp_code = otp_service.create_otp(db, payload.email)
+    _issue_otp(db, background, payload.email, otp_service.PURPOSE_SIGNUP)
 
     return {
         "message": "User created. OTP sent.",
         "user_id": user.id,
-        "otp_debug": otp_code
+        "signup_token": create_signup_token(user.id)
     }
 
 
@@ -90,6 +101,20 @@ def signup(payload: SignUpRequest, db: Session = Depends(get_db)):
 
 @router.post("/signup/family")
 def signup_family(payload: FamilyInfoRequest, db: Session = Depends(get_db)):
+
+    user_id = read_signup_token(payload.signup_token)
+    user = db.query(User).filter(User.id == user_id).first() if user_id else None
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Signup session expired. Please sign up again."
+        )
+
+    if db.query(FamilyMember).filter(FamilyMember.user_id == user.id).first():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You already belong to a family space"
+        )
 
     # Create family space
     priorities_str = ",".join(payload.priorities) if payload.priorities else None
@@ -104,7 +129,7 @@ def signup_family(payload: FamilyInfoRequest, db: Session = Depends(get_db)):
 
     # Link user to this space as a member
     member = FamilyMember(
-        user_id=payload.user_id,
+        user_id=user.id,
         space_id=family_space.id,
         role="manager"
     )
@@ -128,7 +153,8 @@ def verify_otp(payload: VerifyOTPRequest, db: Session = Depends(get_db)):
     valid = otp_service.verify_otp(
         db,
         payload.email,
-        payload.otp
+        payload.otp,
+        otp_service.PURPOSE_SIGNUP
     )
 
     if not valid:
@@ -138,19 +164,33 @@ def verify_otp(payload: VerifyOTPRequest, db: Session = Depends(get_db)):
 
 
 # -------------------------
+# RESEND SIGNUP OTP
+# -------------------------
+
+@router.post("/resend-otp")
+def resend_otp(payload: ResendOTPRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
+
+    if db.query(User).filter(User.email == payload.email).first():
+        _issue_otp(db, background, payload.email, otp_service.PURPOSE_SIGNUP)
+
+    # Same answer either way, so this cannot be used to look up accounts.
+    return {"message": "If the account exists, a code has been sent"}
+
+
+# -------------------------
 # FORGOT PASSWORD STEP 1
 # -------------------------
 
 @router.post("/forgot-password")
-def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db)):
+def forgot_password(payload: ForgotPasswordRequest, background: BackgroundTasks, db: Session = Depends(get_db)):
 
     user = db.query(User).filter(User.email == payload.email).first()
-    otp_code = otp_service.create_otp(db, payload.email) if user else None
+    if user:
+        _issue_otp(db, background, payload.email, otp_service.PURPOSE_RESET)
 
     return {
-        "message": "Password reset OTP sent",
-        "email": payload.email,
-        "otp_debug": otp_code
+        "message": "If the account exists, a code has been sent",
+        "email": payload.email
     }
 
 
@@ -161,15 +201,19 @@ def forgot_password(payload: ForgotPasswordRequest, db: Session = Depends(get_db
 @router.post("/verify-reset-otp")
 def verify_reset_otp(payload: VerifyResetOTPRequest, db: Session = Depends(get_db)):
 
-    valid = otp_service.verify_otp(db, payload.email, payload.otp)
-    if not valid:
+    user = db.query(User).filter(User.email == payload.email).first()
+    valid = otp_service.verify_otp(
+        db, payload.email, payload.otp, otp_service.PURPOSE_RESET
+    )
+    if not user or not valid:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid or expired OTP"
         )
 
     return {
-        "message": "OTP verified"
+        "message": "OTP verified",
+        "reset_token": create_reset_token(user.id, user.password_hash)
     }
 
 
@@ -181,33 +225,18 @@ def verify_reset_otp(payload: VerifyResetOTPRequest, db: Session = Depends(get_d
 def reset_password(payload: ResetPasswordRequest, db: Session = Depends(get_db)):
 
     user = db.query(User).filter(User.email == payload.email).first()
-    if not user:
+    if not user or not is_valid_reset_token(
+        payload.reset_token, user.id, user.password_hash
+    ):
         raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail="User not found"
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Reset session expired. Please request a new code."
         )
 
     if len(payload.new_password) < 6:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Password must be at least 6 characters"
-        )
-
-    cutoff = datetime.utcnow() - timedelta(minutes=15)
-    verified_otp = (
-        db.query(OTP)
-        .filter(
-            OTP.email == payload.email,
-            OTP.is_used == True,
-            OTP.created_at >= cutoff,
-        )
-        .order_by(OTP.created_at.desc())
-        .first()
-    )
-    if not verified_otp:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Reset OTP has not been verified"
         )
 
     user.password_hash = hash_password(payload.new_password)

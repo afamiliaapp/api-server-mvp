@@ -15,9 +15,16 @@ ROOT_DIR = Path(__file__).resolve().parents[1]
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
+# Set before the app is imported. These override .env, so tests never use real keys.
+os.environ["SECRET_KEY"] = "test-secret-key-that-is-long-enough-0123"
+os.environ["BREVO_API_KEY"] = ""
+os.environ["PAYSTACK_SECRET_KEY"] = ""
+os.environ["ADMIN_USER_IDS"] = ""
+
 from app.database.base import Base  # noqa: E402
 from app.database.deps import get_db  # noqa: E402
 from app.api.v1.router import api_router  # noqa: E402
+from app.services import email_service  # noqa: E402
 
 SQLALCHEMY_DATABASE_URL = "sqlite:///:memory:"
 
@@ -43,6 +50,19 @@ def db_session():
         yield session
     finally:
         session.close()
+
+
+@pytest.fixture(autouse=True)
+def sent_codes(monkeypatch) -> list[tuple[str, str, str]]:
+    """Collects (email, code, purpose) instead of sending email."""
+    sent: list[tuple[str, str, str]] = []
+    monkeypatch.setattr(email_service, "send_otp_email", lambda *args: sent.append(args))
+    return sent
+
+
+@pytest.fixture(autouse=True)
+def avatar_dir(monkeypatch, tmp_path) -> None:
+    monkeypatch.setattr("app.api.v1.endpoints.users.AVATAR_DIR", str(tmp_path))
 
 
 @pytest.fixture()
@@ -87,12 +107,13 @@ def create_user_and_space(
     )
     assert signup_res.status_code == 200, signup_res.text
     user_id = signup_res.json()["user_id"]
+    signup_token = signup_res.json()["signup_token"]
 
     if space_name:
         fam_res = client.post(
             "/auth/signup/family",
             json={
-                "user_id": user_id,
+                "signup_token": signup_token,
                 "family_size": 4,
                 "role_in_family": "manager",
                 "family_space_name": space_name,

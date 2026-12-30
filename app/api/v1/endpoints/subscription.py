@@ -1,12 +1,40 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+import json
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi.concurrency import run_in_threadpool
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.database.deps import get_db, get_current_user
 from app.models.user import User
 from app.models.subscription import Subscription
 from app.schemas.subscription import SubscriptionVerifyRequest, SubscriptionResponse
+from app.services import paystack_service
 
 router = APIRouter(prefix="/subscriptions", tags=["Subscriptions"])
+
+
+def _require_paystack() -> None:
+    if not settings.PAYSTACK_SECRET_KEY:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Payments are not configured",
+        )
+
+
+def _find(db: Session, reference: str) -> Subscription | None:
+    return db.query(Subscription).filter(Subscription.reference == reference).first()
+
+
+def _activate_once(db: Session, user: User, transaction: dict, plan) -> Subscription:
+    # The app and the webhook can report the same payment at the same time.
+    user_id = user.id
+    try:
+        return paystack_service.activate(db, user_id, transaction, plan)
+    except IntegrityError:
+        db.rollback()
+        return _find(db, transaction["reference"])
 
 
 @router.post("/verify", response_model=SubscriptionResponse)
@@ -15,41 +43,62 @@ def verify_subscription(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user)
 ):
-    # Verify transaction with Paystack (Mocked/Stubbed for sandbox testing)
-    # In production, execute a GET request to:
-    # https://api.paystack.co/transaction/verify/{payload.reference}
-    # using headers: {"Authorization": "Bearer PAYSTACK_SECRET_KEY"}
+    _require_paystack()
 
-    existing = db.query(Subscription).filter(Subscription.reference == payload.reference).first()
+    existing = _find(db, payload.reference)
     if existing:
+        if existing.user_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="This payment has already been used",
+            )
         return existing
 
-    # Create active subscription record
-    db_sub = Subscription(
-        user_id=current_user.id,
-        reference=payload.reference,
-        amount=2500.0,  # ₦2,500
-        plan_type="premium_monthly",
-        status="active"
-    )
-    db.add(db_sub)
-    db.commit()
-    db.refresh(db_sub)
-    return db_sub
+    try:
+        transaction = paystack_service.fetch_transaction(payload.reference)
+    except paystack_service.PaystackUnavailable:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Could not reach Paystack. Please try again.",
+        )
+
+    plan = paystack_service.paid_plan(transaction, current_user.email)
+    if not plan:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Payment could not be verified",
+        )
+
+    return _activate_once(db, current_user, transaction, plan)
+
+
+def _handle_event(db: Session, event: dict) -> None:
+    if event.get("event") != "charge.success":
+        return
+
+    transaction = event.get("data") or {}
+    if not transaction.get("reference") or _find(db, transaction["reference"]):
+        return
+
+    email = (transaction.get("customer") or {}).get("email") or ""
+    user = db.query(User).filter(User.email == email).first()
+    plan = paystack_service.paid_plan(transaction, email)
+    if user and plan:
+        _activate_once(db, user, transaction, plan)
 
 
 @router.post("/webhook")
-def paystack_webhook(
-    event_payload: dict,
-    db: Session = Depends(get_db)
-):
-    # In production, check X-Paystack-Signature to verify authenticity
-    event_type = event_payload.get("event")
+async def paystack_webhook(request: Request, db: Session = Depends(get_db)):
+    _require_paystack()
 
-    if event_type == "charge.success":
-        data = event_payload.get("data", {})
-        reference = data.get("reference")
-        # Handle success verification
-        pass
+    body = await request.body()
+    if not paystack_service.is_valid_signature(
+        body, request.headers.get("x-paystack-signature", "")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid signature",
+        )
 
+    await run_in_threadpool(_handle_event, db, json.loads(body))
     return {"status": "success"}

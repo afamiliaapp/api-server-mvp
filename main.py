@@ -26,6 +26,8 @@ def ensure_schema_columns(target_engine) -> None:
         "ALTER TABLE family_members ADD COLUMN IF NOT EXISTS display_name VARCHAR",
         "ALTER TABLE family_members ADD COLUMN IF NOT EXISTS birthdate DATE",
         "ALTER TABLE family_members ADD COLUMN IF NOT EXISTS passport VARCHAR",
+        "ALTER TABLE otp_codes ADD COLUMN IF NOT EXISTS purpose VARCHAR",
+        "ALTER TABLE otp_codes ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
     ]
     with target_engine.begin() as conn:
         for stmt in ddl_statements:

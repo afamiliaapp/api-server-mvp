@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from tests.conftest import create_user_and_space
 
 
@@ -54,7 +55,7 @@ def test_rewards_award_reversal_and_badge_claim(client: TestClient):
     assert ok_claim.json()["user_points"] == 60 - affordable["points_cost"]
 
 
-def test_notifications_chat_and_support(client: TestClient):
+def test_notifications_chat_and_support(client: TestClient, monkeypatch):
     mgr = create_user_and_space(client, "n1@example.com", space_name="Chat Space")
     mem = create_user_and_space(client, "n2@example.com", space_name="")
     outsider = create_user_and_space(client, "out@example.com", space_name="Other Space")
@@ -124,9 +125,18 @@ def test_notifications_chat_and_support(client: TestClient):
     assert sup_send.status_code == 201
     ticket_id = sup_send.json()["ticket_id"]
 
-    staff_reply = client.post(
+    # A family manager is not Afamilia staff
+    not_staff = client.post(
         f"/support/tickets/{ticket_id}/reply",
         headers=mgr["headers"],
+        json={"content": "Pretending to be staff"},
+    )
+    assert not_staff.status_code == 403
+
+    monkeypatch.setattr(settings, "ADMIN_USER_IDS", str(outsider["user_id"]))
+    staff_reply = client.post(
+        f"/support/tickets/{ticket_id}/reply",
+        headers=outsider["headers"],
         json={"content": "We are looking into it!"},
     )
     assert staff_reply.status_code == 201

@@ -1,10 +1,11 @@
 from io import BytesIO
 from fastapi.testclient import TestClient
 
+from app.core.config import settings
 from tests.conftest import create_user_and_space
 
 
-def test_signup_login_me_and_forgot_password_flow(client: TestClient):
+def test_signup_login_me_and_forgot_password_flow(client: TestClient, sent_codes):
     user = create_user_and_space(client, "alice@example.com", "OldPass123!")
 
     me_res = client.get("/auth/me", headers=user["headers"])
@@ -15,8 +16,9 @@ def test_signup_login_me_and_forgot_password_flow(client: TestClient):
     # Trigger forgot password
     forgot_res = client.post("/auth/forgot-password", json={"email": "alice@example.com"})
     assert forgot_res.status_code == 200
-    otp_code = forgot_res.json()["otp_debug"]
-    assert otp_code
+    assert "otp_debug" not in forgot_res.json()
+    email, otp_code, purpose = sent_codes[-1]
+    assert (email, purpose) == ("alice@example.com", "reset")
 
     # Wrong OTP fails
     bad_otp = client.post(
@@ -31,13 +33,40 @@ def test_signup_login_me_and_forgot_password_flow(client: TestClient):
         json={"email": "alice@example.com", "otp": otp_code},
     )
     assert good_otp.status_code == 200
+    reset_token = good_otp.json()["reset_token"]
+
+    # Knowing the email is not enough, even just after the code was verified
+    stolen = client.post(
+        "/auth/reset-password",
+        json={"email": "alice@example.com", "reset_token": "x", "new_password": "Hacked123!"},
+    )
+    assert stolen.status_code == 400
 
     # Reset password succeeds and allows login with new password
     reset_res = client.post(
         "/auth/reset-password",
-        json={"email": "alice@example.com", "new_password": "NewPass456!"},
+        json={
+            "email": "alice@example.com",
+            "reset_token": reset_token,
+            "new_password": "NewPass456!",
+        },
     )
     assert reset_res.status_code == 200
+
+    # The reset token works once and is not a login token
+    again = client.post(
+        "/auth/reset-password",
+        json={
+            "email": "alice@example.com",
+            "reset_token": reset_token,
+            "new_password": "Again789!",
+        },
+    )
+    assert again.status_code == 400
+    assert (
+        client.get("/auth/me", headers={"Authorization": f"Bearer {reset_token}"}).status_code
+        == 401
+    )
 
     old_login = client.post(
         "/auth/login",
@@ -53,11 +82,15 @@ def test_signup_login_me_and_forgot_password_flow(client: TestClient):
     assert "access_token" in new_login.json()
 
 
-def test_users_route_prefix_fixed_and_profile_avatar_password(client: TestClient):
+def test_users_route_prefix_fixed_and_profile_avatar_password(client: TestClient, monkeypatch):
     user = create_user_and_space(client, "bob@example.com", "Pass123!")
 
     # /users/ route (no double /users/users/)
-    list_res = client.get("/users/")
+    # Listing users is for staff only
+    assert client.get("/users/").status_code == 401
+    assert client.get("/users/", headers=user["headers"]).status_code == 403
+    monkeypatch.setattr(settings, "ADMIN_USER_IDS", str(user["user_id"]))
+    list_res = client.get("/users/", headers=user["headers"])
     assert list_res.status_code == 200
     assert len(list_res.json()) == 1
 
