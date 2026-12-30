@@ -8,7 +8,7 @@ body:
   type: "json"
   content: |+
     {
-      "user_id": 1,
+      "signup_token": "<signup_token from Sign Up>",
       "family_size": 4,
       "role_in_family": "parent",
       "family_space_name": "Doe Family",

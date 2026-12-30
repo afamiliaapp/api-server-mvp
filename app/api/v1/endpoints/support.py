@@ -3,7 +3,7 @@ from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
-from app.database.deps import get_current_user, get_db
+from app.database.deps import get_current_admin, get_current_user, get_db
 from app.models.family import FamilyMember
 from app.models.support import SupportMessage, SupportTicket
 from app.models.user import User
@@ -85,15 +85,8 @@ def staff_reply_to_ticket(
     ticket_id: int,
     payload: SupportMessageCreate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
 ):
-    member = db.query(FamilyMember).filter(FamilyMember.user_id == current_user.id).first()
-    if not member or member.role != "manager":
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Staff or manager privileges required to reply to tickets",
-        )
-
     ticket = db.query(SupportTicket).filter(SupportTicket.id == ticket_id).first()
     if not ticket:
         raise HTTPException(

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password, verify_password
-from app.database.deps import get_current_user, get_db
+from app.database.deps import get_current_admin, get_current_user, get_db
 from app.models.user import User
 from app.schemas.user import ChangePasswordRequest, UserCreate, UserResponse, UserUpdate
 from app.services import user_service
@@ -27,14 +27,18 @@ MAX_AVATAR_BYTES = 5 * 1024 * 1024
 @router.post("/", response_model=UserResponse)
 def create_user(
     user: UserCreate,
-    db: Session = Depends(get_db)
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin)
 ):
 
     return user_service.create_user(db, user)
 
 
 @router.get("/", response_model=list[UserResponse])
-def get_users(db: Session = Depends(get_db)):
+def get_users(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(get_current_admin)
+):
 
     return user_service.get_users(db)
 

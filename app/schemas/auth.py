@@ -52,7 +52,7 @@ class SignUpRequest(BaseModel):
 
 class FamilyInfoRequest(BaseModel):
 
-    user_id: int
+    signup_token: str
 
     family_size: int
 
@@ -81,6 +81,10 @@ class ForgotPasswordRequest(BaseModel):
     email: EmailStr
 
 
+class ResendOTPRequest(BaseModel):
+    email: EmailStr
+
+
 class VerifyResetOTPRequest(BaseModel):
     email: EmailStr
     otp: str
@@ -88,4 +92,5 @@ class VerifyResetOTPRequest(BaseModel):
 
 class ResetPasswordRequest(BaseModel):
     email: EmailStr
+    reset_token: str
     new_password: str
